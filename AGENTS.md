@@ -1,5 +1,7 @@
 # figma-make-app
 
+Also follow `BUILD_SPEC.md`.
+
 React + Vite + Tailwind CSS project running inside Figma Make.
 
 ## Development Server
