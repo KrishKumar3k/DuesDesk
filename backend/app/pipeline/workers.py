@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
@@ -10,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.db.models import Document, Fact, ReviewItem
+from app.db.models import Document, Fact, PaymentEvent, ReviewItem
 from app.pipeline.classify import classify_document
 from app.pipeline.confidence import evaluate_facts
 from app.pipeline.scan import scan_document
@@ -115,6 +116,23 @@ async def process_document(
                                 severity="warning",
                                 message=ev.needs_review_reason,
                                 status="open",
+                            )
+                        )
+                if doc_type == DocumentType.BANK:
+                    by_field = {ev.fact.field: ev.fact for ev in evaluated}
+                    txn_val = by_field.get("txn_date")
+                    amt_val = by_field.get("amount")
+                    utr_val = by_field.get("utr_reference")
+                    if txn_val and txn_val.value_norm and amt_val and amt_val.value_norm:
+                        db.add(
+                            PaymentEvent(
+                                org_id=doc.org_id,
+                                invoice_id=None,
+                                date=date.fromisoformat(txn_val.value_norm),
+                                amount=Decimal(amt_val.value_norm),
+                                utr=utr_val.value_norm if utr_val else None,
+                                kind="payment",
+                                assignment_status="unassigned",
                             )
                         )
 

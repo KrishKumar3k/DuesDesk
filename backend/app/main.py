@@ -9,6 +9,7 @@ from sqlalchemy import text
 
 from app.api.cases import router as cases_router
 from app.api.documents import router as documents_router
+from app.api.evidence import router as evidence_router
 from app.config import settings
 from app.db.session import async_engine
 
@@ -57,5 +58,6 @@ async def health() -> dict[str, str]:
 
 app.include_router(cases_router, prefix="/v1")
 app.include_router(documents_router, prefix="/v1")
+app.include_router(evidence_router, prefix="/v1")
 
 handler = Mangum(app)

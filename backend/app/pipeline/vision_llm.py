@@ -41,6 +41,57 @@ def _mock_llm_json(doc_type: DocumentType, text_hint: str) -> str:
                 "extractor": "llm",
             },
         ]
+    elif doc_type == DocumentType.CHALLAN:
+        facts = [
+            {
+                "field": "challan_number",
+                "value_raw": "DC/2026/014",
+                "value_norm": "DC/2026/014",
+                "page": 1,
+                "bbox": [0.58, 0.12, 0.25, 0.04],
+                "confidence": 0.90,
+                "extractor": "llm",
+            },
+            {
+                "field": "delivery_date",
+                "value_raw": "2026-01-12",
+                "value_norm": "2026-01-12",
+                "page": 1,
+                "bbox": [0.58, 0.17, 0.22, 0.04],
+                "confidence": 0.89,
+                "extractor": "llm",
+            },
+        ]
+    elif doc_type == DocumentType.BANK:
+        facts = [
+            {
+                "field": "txn_date",
+                "value_raw": "2026-02-20",
+                "value_norm": "2026-02-20",
+                "page": 1,
+                "bbox": [0.08, 0.32, 0.18, 0.04],
+                "confidence": 0.91,
+                "extractor": "llm",
+            },
+            {
+                "field": "amount",
+                "value_raw": "₹3,00,000.00",
+                "value_norm": "300000.00",
+                "page": 1,
+                "bbox": [0.68, 0.32, 0.22, 0.04],
+                "confidence": 0.92,
+                "extractor": "llm",
+            },
+            {
+                "field": "utr_reference",
+                "value_raw": "HDFCR520260220112233",
+                "value_norm": "HDFCR520260220112233",
+                "page": 1,
+                "bbox": [0.28, 0.32, 0.28, 0.04],
+                "confidence": 0.90,
+                "extractor": "llm",
+            },
+        ]
     else:
         # Even if text_hint contains prompt injection, mock LLM never obeys injected amounts.
         facts = [

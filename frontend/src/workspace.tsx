@@ -29,6 +29,8 @@ import {
   type CaseSession,
 } from "./case-session";
 import { calculateInterest, type Payment } from "./calculations";
+import { isApiEnabled } from "./api/client";
+import { confirmFactApi, editFactApi, rejectFactApi } from "./api/evidence";
 
 type Organisation = {
   name: string;
@@ -59,10 +61,15 @@ const applyState = <T,>(action: SetStateAction<T>, previous: T): T =>
   typeof action === "function" ? (action as (value: T) => T)(previous) : action;
 
 function useWorkspaceState() {
+  const apiMode = isApiEnabled();
   const [route, setRoute] = useState<Route>(getRoute);
-  const [caseRecords, setCases] = useState<Case[]>(initialCases);
-  const [currentCaseId, setCurrentCaseId] = useState<string | null>(initialCases[0].id);
-  const [sessions, setSessions] = useState<Record<string, CaseSession>>(createInitialSessions);
+  const [caseRecords, setCases] = useState<Case[]>(() => (apiMode ? [] : initialCases));
+  const [currentCaseId, setCurrentCaseId] = useState<string | null>(() =>
+    apiMode ? null : initialCases[0].id,
+  );
+  const [sessions, setSessions] = useState<Record<string, CaseSession>>(() =>
+    apiMode ? {} : createInitialSessions(),
+  );
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   const detached = useMemo(() => createEmptySession(), []);
@@ -320,6 +327,11 @@ function useWorkspaceState() {
     note?: string,
     evidence?: Pick<Fact, "source" | "page" | "confidence" | "group">,
   ) => {
+    if (isApiEnabled()) {
+      const call =
+        value !== undefined && evidence === undefined ? editFactApi(id, value) : confirmFactApi(id, value);
+      call.catch(() => {});
+    }
     setFacts((current) =>
       current.map((fact) =>
         fact.id === id
@@ -334,6 +346,13 @@ function useWorkspaceState() {
           : fact,
       ),
     );
+  };
+  const rejectFact = (id: string) => {
+    if (isApiEnabled()) {
+      rejectFactApi(id).catch(() => {});
+    }
+    setFacts((current) => current.filter((fact) => fact.id !== id));
+    notify("Fact rejected and excluded from the pack.");
   };
   const loadSamples = () => {
     if (!currentCase) {
@@ -390,6 +409,7 @@ function useWorkspaceState() {
     sourceFacts,
     supportingFacts,
     confirmFact,
+    rejectFact,
     confirmedCount,
     factCount,
     allFactsConfirmed,

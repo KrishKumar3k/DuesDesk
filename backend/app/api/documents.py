@@ -362,9 +362,38 @@ async def list_case_facts(
     return list((await db.execute(stmt)).scalars().all())
 
 
+class FactConfirmRequest(BaseModel):
+    value_raw: str | None = Field(default=None, max_length=500)
+
+
+class FactEditRequest(BaseModel):
+    value_raw: str = Field(min_length=1, max_length=500)
+
+
+async def _maybe_mark_document_confirmed(
+    db: AsyncSession, doc_id: UUID, org_id: UUID, actor_id: UUID
+) -> None:
+    doc = (
+        await db.execute(select(Document).where(Document.id == doc_id, Document.org_id == org_id))
+    ).scalar_one_or_none()
+    if doc is None or doc.state != DocumentState.NEEDS_REVIEW.value:
+        return
+    facts = (await db.execute(select(Fact).where(Fact.document_id == doc_id, Fact.org_id == org_id))).scalars().all()
+    if facts and all(f.status in {"confirmed", "edited", "rejected"} for f in facts):
+        await transition_document(
+            db,
+            doc,
+            actor_id=actor_id,
+            step="confirm",
+            to_state=DocumentState.CONFIRMED,
+            input_hash=doc.sha256 or "confirmed",
+        )
+
+
 @router.post("/facts/{fact_id}/confirm", response_model=FactOut)
 async def confirm_fact(
     fact_id: UUID,
+    payload: FactConfirmRequest | None = None,
     user: CurrentUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_org_db),
 ) -> Fact:
@@ -374,6 +403,17 @@ async def confirm_fact(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "FACT_NOT_FOUND", "message": "Fact not found."},
         )
+    if fact.status == "needs_manual" and (payload is None or not payload.value_raw or not payload.value_raw.strip()):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": "MANUAL_REENTRY_REQUIRED",
+                "message": "Low-confidence critical fields must be re-typed before confirming.",
+            },
+        )
+    if payload is not None and payload.value_raw and payload.value_raw.strip():
+        fact.value_raw = payload.value_raw.strip()
+        fact.value_norm = normalize_fact_value(fact.field, fact.value_raw)
     fact.status = "confirmed"
     fact.confirmed_by = user.user_id
     fact.confirmed_at = datetime.now(UTC)
@@ -386,6 +426,70 @@ async def confirm_fact(
         entity_id=fact.id,
         meta={"field": fact.field},
     )
+    await _maybe_mark_document_confirmed(db, fact.document_id, user.org_id, user.user_id)
+    await db.commit()
+    await db.refresh(fact)
+    return fact
+
+
+@router.patch("/facts/{fact_id}", response_model=FactOut)
+async def edit_fact(
+    fact_id: UUID,
+    payload: FactEditRequest,
+    user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_org_db),
+) -> Fact:
+    fact = (await db.execute(select(Fact).where(Fact.id == fact_id, Fact.org_id == user.org_id))).scalar_one_or_none()
+    if fact is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "FACT_NOT_FOUND", "message": "Fact not found."},
+        )
+    fact.value_raw = payload.value_raw.strip()
+    fact.value_norm = normalize_fact_value(fact.field, fact.value_raw)
+    fact.status = "edited"
+    fact.confirmed_by = user.user_id
+    fact.confirmed_at = datetime.now(UTC)
+    await record_event(
+        db,
+        org_id=user.org_id,
+        actor_id=user.user_id,
+        action="fact.edited",
+        entity_type="fact",
+        entity_id=fact.id,
+        meta={"field": fact.field},
+    )
+    await _maybe_mark_document_confirmed(db, fact.document_id, user.org_id, user.user_id)
+    await db.commit()
+    await db.refresh(fact)
+    return fact
+
+
+@router.post("/facts/{fact_id}/reject", response_model=FactOut)
+async def reject_fact(
+    fact_id: UUID,
+    user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_org_db),
+) -> Fact:
+    fact = (await db.execute(select(Fact).where(Fact.id == fact_id, Fact.org_id == user.org_id))).scalar_one_or_none()
+    if fact is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "FACT_NOT_FOUND", "message": "Fact not found."},
+        )
+    fact.status = "rejected"
+    fact.confirmed_by = user.user_id
+    fact.confirmed_at = datetime.now(UTC)
+    await record_event(
+        db,
+        org_id=user.org_id,
+        actor_id=user.user_id,
+        action="fact.rejected",
+        entity_type="fact",
+        entity_id=fact.id,
+        meta={"field": fact.field},
+    )
+    await _maybe_mark_document_confirmed(db, fact.document_id, user.org_id, user.user_id)
     await db.commit()
     await db.refresh(fact)
     return fact

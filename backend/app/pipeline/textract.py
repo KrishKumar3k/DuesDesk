@@ -63,6 +63,29 @@ def _mock_extract(doc_type: DocumentType, raw_bytes: bytes) -> list[ExtractedFac
             ("total_value", total, [0.64, 0.70, 0.24, 0.05], 0.93),
             ("payment_terms_text", terms, [0.08, 0.76, 0.38, 0.04], 0.90),
         ]
+    elif doc_type == DocumentType.CHALLAN:
+        ch_no = _match(text, r"(?:Challan\s*(?:No|Number|#)[:\s]*)([A-Z0-9/-]+)") or "DC/2026/014"
+        del_date = _match(text, r"(?:Delivery\s*Date[:\s]*)([0-9A-Za-z /-]+)") or "2026-01-12"
+        consignee = _match(text, r"(?:Consignee|Delivered\s*To)[:\s]*([^\n]+)") or "Meridian Retail Pvt. Ltd."
+        receiver = _match(text, r"(?:Receiver|Received\s*By)[:\s]*([^\n]+)") or "R. Verma (Store)"
+        raw_pairs = [
+            ("challan_number", ch_no, [0.58, 0.12, 0.25, 0.04], 0.94),
+            ("delivery_date", del_date, [0.58, 0.17, 0.22, 0.04], 0.92),
+            ("consignee_name", consignee, [0.08, 0.22, 0.36, 0.04], 0.91),
+            ("received_stamp_or_signature", "true", [0.65, 0.78, 0.20, 0.05], 0.90),
+            ("receiver_name", receiver, [0.65, 0.84, 0.24, 0.04], 0.89),
+        ]
+    elif doc_type == DocumentType.BANK:
+        txn_date = _match(text, r"(?:Txn\s*Date|Value\s*Date)[:\s]*([0-9A-Za-z /-]+)") or "2026-02-20"
+        amount = _match(text, r"(?:Amount|Credit)[:\s₹]*([0-9,]+\.\d{2}|[0-9,]+)") or "₹3,00,000.00"
+        utr = _match(text, r"(?:UTR|Ref(?:erence)?)[:\s]*([A-Z0-9-]+)") or "HDFCR520260220112233"
+        payer = _match(text, r"(?:Payer|Remitter)[:\s]*([^\n]+)") or "Meridian Retail Pvt. Ltd."
+        raw_pairs = [
+            ("txn_date", txn_date, [0.08, 0.32, 0.18, 0.04], 0.95),
+            ("amount", amount, [0.68, 0.32, 0.22, 0.04], 0.96),
+            ("utr_reference", utr, [0.28, 0.32, 0.28, 0.04], 0.94),
+            ("payer_name", payer, [0.08, 0.37, 0.32, 0.04], 0.90),
+        ]
     else:
         return []
 

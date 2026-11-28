@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -13,8 +13,18 @@ import {
   Pencil,
   Plus,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { useWorkspace } from "../workspace";
+import { DocumentViewer } from "../components/DocumentViewer";
+import { isApiEnabled } from "../api/client";
+import {
+  getPageImageUrlApi,
+  listCaseFactsApi,
+  listConflictsApi,
+  resolveConflictApi,
+  type ApiConflict,
+} from "../api/evidence";
 import {
   Badge,
   Button,
@@ -38,6 +48,9 @@ export function FactReview() {
     sampleMode,
     loadSamples,
     confirmFact,
+    rejectFact,
+    setFacts,
+    currentCase,
     confirmedCount,
     factCount,
     allFactsConfirmed,
@@ -59,6 +72,47 @@ export function FactReview() {
   const [resolution, setResolution] = useState("");
   const [manualDays, setManualDays] = useState("");
   const [note, setNote] = useState("");
+  const [apiConflicts, setApiConflicts] = useState<ApiConflict[]>([]);
+  const [remotePageUrl, setRemotePageUrl] = useState<string | undefined>(undefined);
+  const [selectedBbox, setSelectedBbox] = useState<number[] | null>(null);
+
+  useEffect(() => {
+    if (!isApiEnabled() || !currentCase) return;
+    listCaseFactsApi(currentCase.id)
+      .then((remote) => {
+        if (!remote.length) return;
+        setFacts(
+          remote
+            .filter((item) => item.status !== "rejected")
+            .map((item) => ({
+              id: item.id,
+              label: item.field.replace(/_/g, " "),
+              value: item.value_raw ?? "",
+              source: documents.find((d) => d.id === item.document_id)?.name ?? item.document_id,
+              page: item.page_no,
+              confidence: Math.round(Number(item.confidence) * 100),
+              group: item.extractor.toUpperCase(),
+              confirmed: item.status === "confirmed" || item.status === "edited",
+              critical: true,
+              origin: item.extractor === "manual" ? "manual" : "extracted",
+            })),
+        );
+      })
+      .catch(() => {});
+    listConflictsApi(currentCase.id)
+      .then(setApiConflicts)
+      .catch(() => {});
+  }, [currentCase, documents, setFacts]);
+
+  useEffect(() => {
+    if (!isApiEnabled() || !selectedDocument) {
+      setRemotePageUrl(undefined);
+      return;
+    }
+    getPageImageUrlApi(selectedDocument.id, page)
+      .then((res) => setRemotePageUrl(res.url))
+      .catch(() => setRemotePageUrl(undefined));
+  }, [selectedDocument, page]);
   const visibleFacts = facts.filter(
     (fact) => filter === "all" || (filter === "pending" ? !fact.confirmed : fact.confirmed),
   );
@@ -140,6 +194,9 @@ export function FactReview() {
           : resolution === "60"
             ? { source: "Payment_terms_email.png", page: 1, confidence: 91, group: "Payment email" }
             : { source: "", page: 1, confidence: 0, group: "Manually entered" };
+    if (isApiEnabled() && apiConflicts[0]) {
+      resolveConflictApi(apiConflicts[0].id, `${days} days`, note.trim() || undefined).catch(() => {});
+    }
     confirmFact("terms", `${days} days`, note.trim(), evidence);
     setConflictOpen(false);
     notify(
@@ -322,6 +379,14 @@ export function FactReview() {
                               <Pencil size={12} />
                               Edit
                             </button>
+                            <button
+                              className="fact-edit"
+                              aria-label={`Reject ${fact.label}`}
+                              onClick={() => rejectFact(fact.id)}
+                            >
+                              <X size={12} />
+                              Reject
+                            </button>
                             <Button
                               variant="secondary"
                               className="confirm-button"
@@ -406,37 +471,42 @@ export function FactReview() {
             </span>
           </div>
           <div className="viewer-canvas">
-            <div className="viewer-paper-inner" style={{ zoom: zoom / 100 }}>
-              {selectedDocument?.sample ? (
-                <DocumentPaper name={selected.source} field={selected.id} page={page} />
-              ) : selectedDocument?.previewUrl ? (
-                selectedDocument.mimeType?.startsWith("image/") ? (
-                  <img
-                    src={selectedDocument.previewUrl}
-                    alt={selectedDocument.name}
-                    className="uploaded-source-image"
-                  />
-                ) : (
-                  <iframe
-                    title={selectedDocument.name}
-                    src={`${selectedDocument.previewUrl}#page=${page}`}
-                    className="uploaded-source-frame"
-                  />
-                )
-              ) : (
-                <div className="viewer-no-source">
-                  <FileText size={32} />
-                  <h3>Not found in uploaded documents</h3>
-                  <p>
-                    This entry has no attached original. Add a document or record the limitation in
-                    your pack.
-                  </p>
-                  <Button variant="secondary" onClick={() => navigate("upload")}>
-                    Add a document
-                    <Plus size={14} />
-                  </Button>
-                </div>
-              )}
+            <div className="viewer-paper-inner">
+              <DocumentViewer
+                imageUrl={
+                  remotePageUrl ??
+                  (selectedDocument?.mimeType?.startsWith("image/")
+                    ? selectedDocument.previewUrl
+                    : undefined)
+                }
+                alt={selectedDocument?.name ?? selected.source}
+                bbox={selectedBbox}
+                zoom={zoom}
+                fallback={
+                  selectedDocument?.sample ? (
+                    <DocumentPaper name={selected.source} field={selected.id} page={page} />
+                  ) : selectedDocument?.previewUrl ? (
+                    <iframe
+                      title={selectedDocument.name}
+                      src={`${selectedDocument.previewUrl}#page=${page}`}
+                      className="uploaded-source-frame"
+                    />
+                  ) : (
+                    <div className="viewer-no-source">
+                      <FileText size={32} />
+                      <h3>Not found in uploaded documents</h3>
+                      <p>
+                        This entry has no attached original. Add a document or record the limitation
+                        in your pack.
+                      </p>
+                      <Button variant="secondary" onClick={() => navigate("upload")}>
+                        Add a document
+                        <Plus size={14} />
+                      </Button>
+                    </div>
+                  )
+                }
+              />
             </div>
           </div>
           <div className="viewer-bottom">

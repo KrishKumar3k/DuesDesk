@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -44,10 +44,31 @@ import {
 import { money, reviewQuestions } from "../data";
 import { asOfDate, calculateInterest, formatDate, parseDate } from "../calculations";
 import { getReviewQuestions } from "../case-session";
+import { isApiEnabled } from "../api/client";
+import { getCaseTimelineApi, type ApiTimelineEvent } from "../api/evidence";
 
 export function Timeline() {
-  const { navigate, facts, sampleMode, payments, reviewed, principal, allFactsConfirmed } =
-    useWorkspace();
+  const {
+    navigate,
+    facts,
+    sampleMode,
+    payments,
+    reviewed,
+    principal,
+    allFactsConfirmed,
+    currentCase,
+  } = useWorkspace();
+  const [apiEvents, setApiEvents] = useState<ApiTimelineEvent[] | null>(null);
+
+  useEffect(() => {
+    if (!isApiEnabled() || !currentCase) {
+      setApiEvents(null);
+      return;
+    }
+    getCaseTimelineApi(currentCase.id)
+      .then(setApiEvents)
+      .catch(() => setApiEvents(null));
+  }, [currentCase]);
   const calculation = calculateInterest(facts, payments, reviewed);
   const fact = (id: string) => facts.find((item) => item.id === id)!;
   const received = payments
@@ -155,6 +176,40 @@ export function Timeline() {
       gap: Number.isFinite(days) && days >= 0 ? `${days} ${days === 1 ? "day" : "days"}` : "",
     };
   });
+  if (apiEvents && apiEvents.length > 0) {
+    return (
+      <>
+        <PageHeading
+          title="The story, in order"
+          description="A source-linked timeline derived from your uploaded documents."
+        />
+        <div className="timeline-layout">
+          <section className="card timeline-card">
+            <SectionTitle title="Case timeline" subtitle="Events ordered chronologically with source links." />
+            <div className="timeline-events">
+              {apiEvents.map((ev, index) => (
+                <div className="timeline-event" key={`${ev.event_type}-${index}`}>
+                  <div className="event-date">{ev.event_date}</div>
+                  <div className={`event-node ${ev.confirmed ? "event-confirmed" : "event-pending"}`}>
+                    <CalendarDays size={16} />
+                  </div>
+                  <div className="event-content">
+                    <div className="event-title">
+                      <h3>{ev.title}</h3>
+                      <Badge tone={ev.confirmed ? "green" : "amber"}>
+                        {ev.confirmed ? "Confirmed" : "Needs review"}
+                      </Badge>
+                    </div>
+                    <p>{ev.description}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      </>
+    );
+  }
   if (!fact("date").value || !fact("amount").value)
     return (
       <>
