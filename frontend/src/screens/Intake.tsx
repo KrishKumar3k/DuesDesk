@@ -40,6 +40,13 @@ import {
 import { money, type DocumentType, type UploadedDocument } from "../data";
 import { documentMime, inspectDocument } from "../documents";
 import { formatDate } from "../calculations";
+import {
+  isApiEnabled,
+  listCaseDocuments,
+  retryCaseDocument,
+  toUploadedDocument,
+  uploadCaseDocument,
+} from "../api/documents";
 
 export function CaseDetails() {
   const {
@@ -286,6 +293,28 @@ export function UploadDocuments() {
   const failed = documents.filter((doc) => doc.status === "Failed").length;
 
   useEffect(() => {
+    if (isApiEnabled() && currentCase) {
+      const hasInFlight = documents.some((doc) =>
+        ["Scanning", "Classifying", "Extracting"].includes(doc.status),
+      );
+      if (!hasInFlight) return;
+      const timer = setInterval(() => {
+        listCaseDocuments(currentCase.id)
+          .then((remote) => {
+            setDocuments((current) =>
+              remote.map((item) =>
+                toUploadedDocument(
+                  item,
+                  current.find((d) => d.id === item.id),
+                ),
+              ),
+            );
+          })
+          .catch(() => {});
+      }, 1500);
+      return () => clearInterval(timer);
+    }
+
     if (!documents.some((doc) => ["Scanning", "Classifying", "Extracting"].includes(doc.status)))
       return;
     const timer = setTimeout(
@@ -303,7 +332,7 @@ export function UploadDocuments() {
       1400,
     );
     return () => clearTimeout(timer);
-  }, [documents, setDocuments]);
+  }, [documents, setDocuments, currentCase]);
 
   const updateStatus = (id: string, status: UploadedDocument["status"]) =>
     setDocuments((current) => current.map((doc) => (doc.id === id ? { ...doc, status } : doc)));
@@ -345,6 +374,39 @@ export function UploadDocuments() {
     }
     if (accepted.length) {
       setDocuments((current) => [...current, ...accepted]);
+      if (isApiEnabled() && currentCase) {
+        accepted.forEach((doc) => {
+          if (!doc.file) return;
+          uploadCaseDocument(
+            currentCase.id,
+            doc.file,
+            doc.name,
+            doc.type,
+            doc.mimeType ?? "application/pdf",
+          )
+            .then((remote) =>
+              setDocuments((current) =>
+                current.map((item) => (item.id === doc.id ? toUploadedDocument(remote, item) : item)),
+              ),
+            )
+            .catch((err) =>
+              setDocuments((current) =>
+                current.map((item) =>
+                  item.id === doc.id
+                    ? {
+                        ...item,
+                        status: "Failed",
+                        checked: true,
+                        error: err instanceof Error ? err.message : "Upload failed.",
+                      }
+                    : item,
+                ),
+              ),
+            );
+        });
+        notify(`${accepted.length} ${accepted.length === 1 ? "file" : "files"} uploaded for processing.`);
+        return;
+      }
       accepted.forEach((doc) => {
         inspectDocument(doc)
           .then((pages) =>
@@ -390,6 +452,30 @@ export function UploadDocuments() {
           : item,
       ),
     );
+    if (isApiEnabled()) {
+      retryCaseDocument(id)
+        .then((remote) =>
+          setDocuments((current) =>
+            current.map((item) => (item.id === id ? toUploadedDocument(remote, item) : item)),
+          ),
+        )
+        .catch((err) =>
+          setDocuments((current) =>
+            current.map((item) =>
+              item.id === id
+                ? {
+                    ...item,
+                    status: "Failed",
+                    checked: true,
+                    error: err instanceof Error ? err.message : "Retry failed.",
+                  }
+                : item,
+            ),
+          ),
+        );
+      notify("Retrying document processing. Your other documents are unaffected.");
+      return;
+    }
     if (doc.file)
       inspectDocument(doc)
         .then((pages) =>

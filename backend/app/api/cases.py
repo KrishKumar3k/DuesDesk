@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -7,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, get_current_user, get_org_db
-from app.db.models import Case
+from app.db.models import Case, UdyamProfile
 from app.security.audit import record_event
 
 router = APIRouter(prefix="/cases", tags=["cases"])
@@ -106,3 +107,63 @@ async def delete_case(
     )
     await db.delete(case)
     await db.commit()
+
+
+class UdyamUpsert(BaseModel):
+    udyam_number: str = Field(min_length=5, max_length=64)
+    category: Literal["micro", "small", "medium"]
+    registration_date: date | None = None
+    nic_code: str | None = Field(default=None, max_length=32)
+    registered_address: str | None = None
+    certificate_document_id: UUID | None = None
+
+
+class UdyamOut(BaseModel):
+    id: UUID
+    case_id: UUID
+    udyam_number: str
+    category: str
+    registration_date: date | None
+    nic_code: str | None
+    registered_address: str | None
+
+    model_config = {"from_attributes": True}
+
+
+@router.put("/{case_id}/udyam", response_model=UdyamOut)
+async def upsert_udyam(
+    case_id: UUID,
+    payload: UdyamUpsert,
+    user: CurrentUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_org_db),
+) -> UdyamProfile:
+    case = (await db.execute(select(Case).where(Case.id == case_id, Case.org_id == user.org_id))).scalar_one_or_none()
+    if case is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "CASE_NOT_FOUND", "message": "Case not found."},
+        )
+    profile = (
+        await db.execute(
+            select(UdyamProfile).where(UdyamProfile.case_id == case_id, UdyamProfile.org_id == user.org_id)
+        )
+    ).scalar_one_or_none()
+    if profile is None:
+        profile = UdyamProfile(org_id=user.org_id, case_id=case_id, **payload.model_dump())
+        db.add(profile)
+    else:
+        for k, v in payload.model_dump().items():
+            setattr(profile, k, v)
+    await db.flush()
+    await record_event(
+        db,
+        org_id=user.org_id,
+        actor_id=user.user_id,
+        action="case.udyam.updated",
+        entity_type="case",
+        entity_id=case_id,
+        meta={"category": profile.category},
+    )
+    await db.commit()
+    await db.refresh(profile)
+    return profile
