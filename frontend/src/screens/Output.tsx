@@ -44,6 +44,8 @@ import {
 } from "../components/ui";
 import { money, packDisclaimer } from "../data";
 import { calculateInterest } from "../calculations";
+import { isApiEnabled } from "../api/client";
+import { generatePackApi, getPackDownloadUrlApi } from "../api/packs";
 
 const packSections = [
   { title: "Overview", subtitle: "The case at a glance" },
@@ -117,7 +119,7 @@ export function Pack() {
   const generate = async () => {
     if (!canGenerate) return;
     setGenerating(true);
-    setGenerationProgress("Checking source files…");
+    setGenerationProgress("Running server preflight and building PDF pack…");
     setError("");
     try {
       const timestamp = new Date().toLocaleString("en-GB", {
@@ -128,34 +130,37 @@ export function Pack() {
         minute: "2-digit",
         hour12: true,
       });
-      const { createPack } = await import("../pdf");
-      const result = await createPack({
-        buyer: currentCase?.buyer ?? "Meridian Retail Pvt. Ltd.",
-        caseId: currentCase?.id ?? "DD-2026-001",
-        organisation: organisation.name,
-        organisationAddress: organisation.address,
-        buyerAddress: workspace.buyerDetails[currentCase?.id ?? ""]?.address ?? "Not provided",
-        udyam: organisation.udyam,
-        registration: organisation.registration,
-        facts,
-        sourceFacts,
-        payments,
-        reviewed,
-        documents,
-        principal,
-        generatedAt: timestamp,
-        version: packVersion + 1,
-        onProgress: setGenerationProgress,
-      });
-      if (!savePack({ ...result, version: packVersion + 1, generatedAt: timestamp }, revision)) {
+      if (!isApiEnabled() || !currentCase) {
+        throw new Error(
+          "Server-side PDF pack generation requires an active backend connection (VITE_USE_MOCK=false).",
+        );
+      }
+      const created = await generatePackApi(currentCase.id);
+      const dl = await getPackDownloadUrlApi(created.id);
+      const base = (import.meta.env.VITE_API_BASE_URL as string).replace(/\/$/, "");
+      const fileUrl = dl.url.startsWith("http") ? dl.url : `${base}${dl.url}`;
+      const pdfResp = await fetch(fileUrl);
+      if (!pdfResp.ok) throw new Error("Failed to download generated pack.");
+      const blob = await pdfResp.blob();
+      if (
+        !savePack(
+          {
+            blob,
+            hash: created.sha256,
+            manifest: [],
+            pageCount: 1,
+            version: created.version,
+            generatedAt: timestamp,
+          },
+          revision,
+        )
+      ) {
         setError(
           "The case changed while the PDF was being prepared. Review the updated facts and generate a fresh pack.",
         );
         return;
       }
-      notify(
-        `Evidence pack ready for ${currentCase?.buyer}. Original files and sample copies are identified separately.`,
-      );
+      notify(`Evidence pack v${created.version} generated on server and ready to download.`);
     } catch (error) {
       setError(
         error instanceof Error

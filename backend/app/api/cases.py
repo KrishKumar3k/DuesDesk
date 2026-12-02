@@ -8,7 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, get_current_user, get_org_db
-from app.db.models import Case, UdyamProfile
+from app.db.models import Case, Invoice, UdyamProfile
+from app.evidence.review_items import check_udyam_flags
 from app.security.audit import record_event
 
 router = APIRouter(prefix="/cases", tags=["cases"])
@@ -155,6 +156,11 @@ async def upsert_udyam(
         for k, v in payload.model_dump().items():
             setattr(profile, k, v)
     await db.flush()
+    first_invoice = (
+        await db.execute(select(Invoice).where(Invoice.case_id == case_id, Invoice.org_id == user.org_id).limit(1))
+    ).scalar_one_or_none()
+    supply_dt = first_invoice.supply_date or first_invoice.invoice_date if first_invoice else None
+    await check_udyam_flags(db, user.org_id, case_id, profile, supply_dt)
     await record_event(
         db,
         org_id=user.org_id,
